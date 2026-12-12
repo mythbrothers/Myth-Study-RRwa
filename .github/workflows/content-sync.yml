@@ -1,0 +1,32 @@
+name: Authorized content feed sync
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch authorized feed if configured
+        env:
+          FEED_URL: ${{ secrets.RWA_CONTENT_FEED_URL }}
+        run: |
+          if [ -z "$FEED_URL" ]; then echo "No authorized feed configured; skipping."; exit 0; fi
+          python - <<'PY'
+          import json, os, urllib.request
+          req=urllib.request.Request(os.environ['FEED_URL'],headers={'User-Agent':'RWA-Study-Sync/1.0'})
+          with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
+          if not isinstance(data,dict) or not isinstance(data.get('items'),list): raise SystemExit('Expected JSON object with items array')
+          for x in data['items']:
+              if x.get('type') not in ('video','pdf') or not str(x.get('url','')).startswith('https://'): raise SystemExit('Invalid feed item')
+          with open('data/catalog.json','w',encoding='utf-8') as f: json.dump(data,f,ensure_ascii=False,indent=2)
+          PY
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/catalog.json
+          if ! git diff --cached --quiet; then git commit -m "chore: sync authorized catalogue"; git push; fi
